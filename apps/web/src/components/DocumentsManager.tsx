@@ -1,0 +1,490 @@
+"use client";
+
+import {
+  MAX_UPLOAD_SIZE_BYTES,
+  type DocumentDto,
+  type DocumentVersionDto
+} from "@virallens/shared";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type JSX } from "react";
+import { apiClient } from "@/services/api-client";
+
+interface IDocumentsManagerProps {
+  documents: DocumentDto[];
+  onRefresh: () => Promise<void>;
+}
+
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case "ready":
+      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    case "failed":
+      return "bg-red-50 text-red-700 border-red-200";
+    case "superseded":
+      return "bg-slate-100 text-slate-600 border-slate-200";
+    default:
+      return "bg-amber-50 text-amber-700 border-amber-200";
+  }
+}
+
+async function validateFileBeforeUpload(file: File): Promise<string | null> {
+  if (file.size === 0) {
+    return "Cannot upload an empty file (0 B).";
+  }
+  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+    return `File is too large (${formatBytes(file.size)}). Maximum allowed size is 25 MB.`;
+  }
+
+  const lowerName = file.name.toLowerCase();
+  const matchedExt = ALLOWED_EXTENSIONS.find((ext) => lowerName.endsWith(ext));
+  if (!matchedExt) {
+    return `Unsupported file "${file.name}". Only PDF, DOCX, TXT, and MD files are allowed.`;
+  }
+
+  const headerBytes = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+
+  if (matchedExt === ".pdf") {
+    const isPdfMagic =
+      headerBytes[0] === 0x25 &&
+      headerBytes[1] === 0x50 &&
+      headerBytes[2] === 0x44 &&
+      headerBytes[3] === 0x46 &&
+      headerBytes[4] === 0x2d;
+    if (!isPdfMagic) {
+      return "Invalid PDF signature: file content does not match a real PDF.";
+    }
+    return null;
+  }
+
+  if (matchedExt === ".docx") {
+    const isZipMagic =
+      headerBytes[0] === 0x50 &&
+      headerBytes[1] === 0x4b &&
+      headerBytes[2] === 0x03 &&
+      headerBytes[3] === 0x04;
+    if (!isZipMagic) {
+      return "Invalid DOCX signature: file content does not match a real DOCX archive.";
+    }
+    return null;
+  }
+
+  if (headerBytes.includes(0)) {
+    return "Binary content detected inside a text/markdown file.";
+  }
+
+  const headText = new TextDecoder().decode(headerBytes).trim().toLowerCase();
+  if (
+    headText.startsWith("<!doctype html") ||
+    headText.startsWith("<html") ||
+    headText.includes("<script") ||
+    headText.startsWith("<svg") ||
+    headText.startsWith("#!/bin/")
+  ) {
+    return "Potentially harmful HTML, SVG, or script content is not allowed.";
+  }
+
+  return null;
+}
+
+export function DocumentsManager({
+  documents,
+  onRefresh
+}: IDocumentsManagerProps): JSX.Element {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadMode, setUploadMode] = useState<"new" | "version">("new");
+  const [targetDocId, setTargetDocId] = useState<string>("");
+  const [customTitle, setCustomTitle] = useState<string>("");
+  const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [versionsDoc, setVersionsDoc] = useState<DocumentDto | null>(null);
+  const [versionsList, setVersionsList] = useState<DocumentVersionDto[]>([]);
+
+  const hasPendingJobs = documents.some(
+    (d) =>
+      d.latestVersion?.status === "queued" || d.latestVersion?.status === "processing"
+  );
+
+  useEffect(() => {
+    if (!hasPendingJobs) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void onRefresh();
+    }, 2500);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasPendingJobs, onRefresh]);
+
+  async function processSelectedFile(file: File | null): Promise<void> {
+    setErrorMessage(null);
+    setInfoMessage(null);
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+
+    const validationError = await validateFileBeforeUpload(file);
+    if (validationError) {
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setErrorMessage(validationError);
+      return;
+    }
+
+    setSelectedFile(file);
+    const matching = documents.find(
+      (doc) => doc.title.toLowerCase() === file.name.toLowerCase()
+    );
+    if (matching) {
+      setUploadMode("version");
+      setTargetDocId(matching.id);
+    } else {
+      setUploadMode("new");
+      setCustomTitle(file.name);
+    }
+  }
+
+  function handleFilePicked(event: ChangeEvent<HTMLInputElement>): void {
+    const file = event.target.files?.[0] ?? null;
+    void processSelectedFile(file);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files?.[0] ?? null;
+    void processSelectedFile(file);
+  }
+
+  async function handleUpload(): Promise<void> {
+    if (!selectedFile) {
+      return;
+    }
+    setIsUploading(true);
+    setErrorMessage(null);
+    setInfoMessage(null);
+
+    try {
+      const res = await apiClient.uploadDocument({
+        file: selectedFile,
+        documentId: uploadMode === "version" && targetDocId ? targetDocId : undefined,
+        title: uploadMode === "new" ? customTitle : undefined
+      });
+      setInfoMessage(
+        res.deduplicated
+          ? "Identical file already indexed in a current version (deduplicated)."
+          : "Document queued for background extraction and embedding."
+      );
+      setSelectedFile(null);
+      setCustomTitle("");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      await onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Upload failed");
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
+  async function handleOpenVersions(doc: DocumentDto): Promise<void> {
+    setErrorMessage(null);
+    try {
+      const versions = await apiClient.listDocumentVersions(doc.id);
+      setVersionsDoc(doc);
+      setVersionsList(versions);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Failed to load versions");
+    }
+  }
+
+  async function handleDelete(doc: DocumentDto): Promise<void> {
+    if (
+      !window.confirm(
+        `Permanently delete "${doc.title}"? All versions, chunks, and cited snippets in chat history will be removed.`
+      )
+    ) {
+      return;
+    }
+    setErrorMessage(null);
+    try {
+      await apiClient.deleteDocument(doc.id);
+      if (versionsDoc?.id === doc.id) {
+        setVersionsDoc(null);
+      }
+      await onRefresh();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Delete failed");
+    }
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Upload Document</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Verified client &amp; server-side via magic bytes. Max file size:{" "}
+              <span className="font-mono font-semibold text-slate-700">25 MB</span>.
+            </p>
+          </div>
+          <div className="flex gap-1.5 text-[11px] font-mono text-slate-600">
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5">PDF</span>
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5">DOCX</span>
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5">TXT</span>
+            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5">MD</span>
+          </div>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.docx,.txt,.md"
+          onChange={handleFilePicked}
+          className="hidden"
+        />
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          className={`mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition ${
+            isDragging
+              ? "border-slate-900 bg-slate-100"
+              : "border-slate-300 bg-slate-50/70 hover:border-slate-400 hover:bg-slate-50"
+          }`}
+        >
+          <p className="text-sm font-medium text-slate-800">
+            Drop a document here, or <span className="underline">browse files</span>
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Executables, videos, HTML/SVG scripts, and files over 25 MB are blocked immediately.
+          </p>
+        </div>
+
+        {selectedFile && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-slate-900">{selectedFile.name}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                {formatBytes(selectedFile.size)} / 25.0 MB limit · signature verified
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={uploadMode}
+                onChange={(e) => setUploadMode(e.target.value as "new" | "version")}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+              >
+                <option value="new">New document</option>
+                {documents.length > 0 && <option value="version">New version of existing</option>}
+              </select>
+
+              {uploadMode === "new" ? (
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="Document title"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                />
+              ) : (
+                <select
+                  value={targetDocId}
+                  onChange={(e) => setTargetDocId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                >
+                  <option value="">Select document...</option>
+                  {documents.map((doc) => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                disabled={isUploading || (uploadMode === "version" && !targetDocId)}
+                onClick={() => void handleUpload()}
+                className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+              >
+                {isUploading ? "Uploading..." : "Start indexing"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {errorMessage}
+          </div>
+        )}
+        {infoMessage && (
+          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+            {infoMessage}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <h2 className="text-base font-semibold text-slate-900">
+            Indexed Documents ({documents.length})
+          </h2>
+          {hasPendingJobs && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+              Indexing in background...
+            </span>
+          )}
+        </div>
+
+        {documents.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">
+            No documents uploaded yet. Drop a PDF, DOCX, TXT, or Markdown file above to begin.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-6 py-3 font-medium">Title</th>
+                  <th className="px-4 py-3 font-medium">Version</th>
+                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium">Size</th>
+                  <th className="px-4 py-3 font-medium">Pages</th>
+                  <th className="px-6 py-3 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {documents.map((doc) => {
+                  const latest = doc.latestVersion;
+                  return (
+                    <tr key={doc.id} className="hover:bg-slate-50">
+                      <td className="px-6 py-3 font-medium text-slate-900">{doc.title}</td>
+                      <td className="px-4 py-3 font-mono text-slate-700">
+                        {latest ? `v${latest.versionNo}` : "—"}
+                      </td>
+                      <td className="px-4 py-3">
+                        {latest ? (
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(
+                              latest.status
+                            )}`}
+                            title={latest.error ?? undefined}
+                          >
+                            {latest.status}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        {latest ? formatBytes(latest.sizeBytes) : "—"}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        {latest?.pageCount ?? "—"}
+                      </td>
+                      <td className="px-6 py-3 text-right">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenVersions(doc)}
+                            className="rounded border border-slate-300 px-2.5 py-1 text-slate-700 hover:bg-slate-100"
+                          >
+                            Versions
+                          </button>
+                          <a
+                            href={apiClient.getDownloadUrl(doc.id)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded border border-slate-300 px-2.5 py-1 text-slate-700 hover:bg-slate-100"
+                          >
+                            Download
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(doc)}
+                            className="rounded border border-red-200 px-2.5 py-1 text-red-700 hover:bg-red-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {versionsDoc && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Version History: {versionsDoc.title}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setVersionsDoc(null)}
+              className="text-xs text-slate-500 hover:text-slate-900"
+            >
+              Close
+            </button>
+          </div>
+          <ul className="mt-3 space-y-2 text-xs">
+            {versionsList.map((v) => (
+              <li
+                key={v.id}
+                className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+              >
+                <div>
+                  <span className="font-mono font-semibold text-slate-900">v{v.versionNo}</span>{" "}
+                  <span className="text-slate-600">({v.filename})</span>
+                  {v.error && <p className="mt-0.5 text-red-700">{v.error}</p>}
+                </div>
+                <span
+                  className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(
+                    v.status
+                  )}`}
+                >
+                  {v.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
