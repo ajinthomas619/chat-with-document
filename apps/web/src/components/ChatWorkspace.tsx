@@ -29,6 +29,16 @@ function confidenceBadgeClass(level: string | null): string {
   }
 }
 
+function sanitizeAnswerForDisplay(raw: string): string {
+  return raw
+    .replace(/^\[CONFLICT\]\s*/i, "")
+    .replace(/<followups>[\s\S]*?(<\/followups>|$)/i, "")
+    .replace(/\s*\[\d+\]/g, "")
+    .replace(/:\s*\*\s+/g, ":\n- ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .trim();
+}
+
 function exportChatAsMarkdown(
   chatTitle: string,
   messages: ReadonlyArray<MessageDto>
@@ -409,7 +419,7 @@ export function ChatWorkspace({
                             )
                           }}
                         >
-                          {msg.content}
+                          {sanitizeAnswerForDisplay(msg.content)}
                         </ReactMarkdown>
                       </div>
 
@@ -493,9 +503,7 @@ export function ChatWorkspace({
           {isStreaming && (
             <div className="flex justify-start">
               <div className="max-w-2xl rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-xs">
-                {streamingContent
-                  .replace(/^\[CONFLICT\]\s*/i, "")
-                  .replace(/<followups>[\s\S]*$/i, "") || "Searching documents..."}
+                {sanitizeAnswerForDisplay(streamingContent) || "Searching documents..."}
               </div>
             </div>
           )}
