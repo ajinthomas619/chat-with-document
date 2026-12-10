@@ -13,6 +13,10 @@ const UploadBodySchema = z.object({
   title: z.string().trim().min(1).max(200).optional()
 });
 
+const SearchQuerySchema = z.object({
+  q: z.string().trim().min(2, "Search query must be at least 2 characters").max(200)
+});
+
 export class DocumentController {
   public constructor(private readonly documentService: DocumentService) {}
 
@@ -25,6 +29,21 @@ export class DocumentController {
       const user = requireAuthUser(req);
       const documents = await this.documentService.listDocuments(user.id);
       res.status(200).json({ documents });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public search = async (
+    req: IAuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const user = requireAuthUser(req);
+      const query = SearchQuerySchema.parse(req.query);
+      const hits = await this.documentService.searchLibrary(user.id, query.q);
+      res.status(200).json({ hits });
     } catch (error) {
       next(error);
     }

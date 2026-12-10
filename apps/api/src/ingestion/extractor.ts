@@ -227,7 +227,8 @@ function htmlToMarkdownBlocks(html: string): IExtractedBlock[] {
 
 export async function extractDocumentBlocks(
   mime: string,
-  buffer: Buffer
+  buffer: Buffer,
+  onProgress?: (pagesDone: number, totalPages: number) => Promise<void>
 ): Promise<IExtractionResult> {
   if (mime === "application/pdf") {
     const loadingTask = pdfjsLib.getDocument({
@@ -238,6 +239,10 @@ export async function extractDocumentBlocks(
     });
     const pdfDoc = await loadingTask.promise;
     const blocks: IExtractedBlock[] = [];
+
+    if (onProgress) {
+      await onProgress(0, pdfDoc.numPages);
+    }
 
     for (let pageNo = 1; pageNo <= pdfDoc.numPages; pageNo += 1) {
       const page = await pdfDoc.getPage(pageNo);
@@ -259,6 +264,10 @@ export async function extractDocumentBlocks(
 
       const lines = groupPdfTokensIntoLines(tokens);
       blocks.push(...extractBlocksFromPageLines(lines, pageNo));
+
+      if (onProgress && (pageNo % 5 === 0 || pageNo === pdfDoc.numPages)) {
+        await onProgress(pageNo, pdfDoc.numPages);
+      }
     }
 
     return {

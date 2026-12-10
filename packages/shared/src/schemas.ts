@@ -58,6 +58,11 @@ export const DocumentVersionDtoSchema = z.object({
   status: DocumentVersionStatusSchema,
   error: z.string().nullable(),
   pageCount: z.number().int().nullable(),
+  progressPages: z.number().int().nonnegative(),
+  totalPages: z.number().int().nonnegative(),
+  summary: z.string().nullable(),
+  topics: z.array(z.string()),
+  suggestedQuestions: z.array(z.string()),
   createdAt: z.string()
 });
 
@@ -73,6 +78,19 @@ export const DocumentDtoSchema = z.object({
 });
 
 export type DocumentDto = z.infer<typeof DocumentDtoSchema>;
+
+export const LibrarySearchHitDtoSchema = z.object({
+  chunkId: z.string().uuid(),
+  documentId: z.string().uuid(),
+  documentTitle: z.string(),
+  versionNo: z.number().int().positive(),
+  pageStart: z.number().int().positive(),
+  pageEnd: z.number().int().positive(),
+  snippet: z.string(),
+  rank: z.number()
+});
+
+export type LibrarySearchHitDto = z.infer<typeof LibrarySearchHitDtoSchema>;
 
 export const CreateChatInputSchema = z.object({
   title: z.string().trim().min(1).max(120).optional()
@@ -95,8 +113,17 @@ export const AskChatInputSchema = z.object({
 
 export type AskChatInputDto = z.infer<typeof AskChatInputSchema>;
 
+export const FeedbackInputSchema = z.object({
+  feedback: z.enum(["up", "down"])
+});
+
+export type FeedbackInputDto = z.infer<typeof FeedbackInputSchema>;
+
 export const MessageStatusSchema = z.enum(["ok", "abstained", "redacted", "error"]);
 export type MessageStatus = z.infer<typeof MessageStatusSchema>;
+
+export const ConfidenceLevelSchema = z.enum(["strong", "moderate", "weak"]);
+export type ConfidenceLevel = z.infer<typeof ConfidenceLevelSchema>;
 
 export const CitationDtoSchema = z.object({
   id: z.string().uuid(),
@@ -119,6 +146,11 @@ export const MessageDtoSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string(),
   status: MessageStatusSchema,
+  confidenceLevel: ConfidenceLevelSchema.nullable(),
+  supportSummary: z.string().nullable(),
+  hasConflict: z.boolean(),
+  suggestedFollowups: z.array(z.string()),
+  feedback: z.enum(["up", "down"]).nullable(),
   citations: z.array(CitationDtoSchema),
   createdAt: z.string()
 });

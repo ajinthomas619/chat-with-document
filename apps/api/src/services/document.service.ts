@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { DocumentDto, DocumentVersionDto } from "@virallens/shared";
+import type { DocumentDto, DocumentVersionDto, LibrarySearchHitDto } from "@virallens/shared";
 import { fileTypeFromBuffer } from "file-type";
 import { DocumentRepository } from "../repositories/document.repository.js";
 import type { IStorage } from "../storage/local-disk.storage.js";
@@ -49,6 +49,14 @@ export class DocumentService {
       throw new NotFoundError("Document not found");
     }
     return versions;
+  }
+
+  public async searchLibrary(userId: string, query: string): Promise<LibrarySearchHitDto[]> {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      throw new ValidationError("Search query must be at least 2 characters");
+    }
+    return this.documentRepo.searchLibrary(userId, trimmed);
   }
 
   public async uploadDocument(input: {

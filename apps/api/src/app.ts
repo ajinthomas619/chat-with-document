@@ -128,6 +128,7 @@ export function createApp(deps: IAppDependencies): Express {
 
     // Document routes
     app.get("/api/documents", auth, deps.documentController.list);
+    app.get("/api/documents/search", auth, deps.documentController.search);
     app.post(
       "/api/documents",
       auth,
@@ -145,6 +146,11 @@ export function createApp(deps: IAppDependencies): Express {
     app.delete("/api/chats/:id", auth, deps.chatController.remove);
     app.get("/api/chats/:id/messages", auth, deps.chatController.messages);
     app.post("/api/chats/:id/messages", auth, chatLimiter, deps.chatController.askStream);
+    app.post(
+      "/api/chats/:id/messages/:messageId/feedback",
+      auth,
+      deps.chatController.feedback
+    );
   }
 
   app.use(errorMiddleware);

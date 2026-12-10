@@ -1,4 +1,10 @@
-import type { ChatDto, CitationDto, MessageDto, MessageStatus } from "@virallens/shared";
+import type {
+  ChatDto,
+  CitationDto,
+  ConfidenceLevel,
+  MessageDto,
+  MessageStatus
+} from "@virallens/shared";
 import type { PostgresPool } from "../db/pool.js";
 
 interface IChatRow {
@@ -13,6 +19,11 @@ interface IMessageRow {
   role: "user" | "assistant";
   content: string;
   status: MessageStatus;
+  confidence_level: ConfidenceLevel | null;
+  support_summary: string | null;
+  has_conflict: boolean;
+  suggested_followups: string[];
+  feedback: "up" | "down" | null;
   created_at: Date;
 }
 
@@ -122,7 +133,8 @@ export class ChatRepository {
       }
 
       const messageRows = await client.query<IMessageRow>(
-        `SELECT id, chat_id, role, content, status, created_at
+        `SELECT id, chat_id, role, content, status, confidence_level, support_summary,
+                has_conflict, suggested_followups, feedback, created_at
          FROM messages
          WHERE chat_id = $1 AND user_id = $2
          ORDER BY created_at ASC`,
@@ -179,6 +191,11 @@ export class ChatRepository {
         role: m.role,
         content: m.content,
         status: m.status,
+        confidenceLevel: m.confidence_level ?? null,
+        supportSummary: m.support_summary ?? null,
+        hasConflict: Boolean(m.has_conflict),
+        suggestedFollowups: Array.isArray(m.suggested_followups) ? m.suggested_followups : [],
+        feedback: m.feedback ?? null,
         citations: citationMap.get(m.id) ?? [],
         createdAt: m.created_at.toISOString()
       }));
@@ -303,6 +320,10 @@ export class ChatRepository {
     question: string;
     answer: string;
     status: MessageStatus;
+    confidenceLevel: ConfidenceLevel | null;
+    supportSummary: string | null;
+    hasConflict: boolean;
+    suggestedFollowups: ReadonlyArray<string>;
     citations: ReadonlyArray<ICitationInsertInput>;
   }): Promise<MessageDto> {
     return this.db.withUser(input.userId, async (client) => {
@@ -313,10 +334,21 @@ export class ChatRepository {
       );
 
       const assistantRows = await client.query<IMessageRow>(
-        `INSERT INTO messages (chat_id, user_id, role, content, status)
-         VALUES ($1, $2, 'assistant', $3, $4)
-         RETURNING id, chat_id, role, content, status, created_at`,
-        [input.chatId, input.userId, input.answer, input.status]
+        `INSERT INTO messages (
+           chat_id, user_id, role, content, status, confidence_level, support_summary, has_conflict, suggested_followups
+         )
+         VALUES ($1, $2, 'assistant', $3, $4, $5, $6, $7, $8::jsonb)
+         RETURNING id, chat_id, role, content, status, confidence_level, support_summary, has_conflict, suggested_followups, feedback, created_at`,
+        [
+          input.chatId,
+          input.userId,
+          input.answer,
+          input.status,
+          input.confidenceLevel,
+          input.supportSummary,
+          input.hasConflict,
+          JSON.stringify(input.suggestedFollowups)
+        ]
       );
       const assistant = assistantRows[0];
       if (!assistant) {
@@ -395,9 +427,34 @@ export class ChatRepository {
         role: assistant.role,
         content: assistant.content,
         status: assistant.status,
+        confidenceLevel: assistant.confidence_level ?? null,
+        supportSummary: assistant.support_summary ?? null,
+        hasConflict: Boolean(assistant.has_conflict),
+        suggestedFollowups: Array.isArray(assistant.suggested_followups)
+          ? assistant.suggested_followups
+          : [],
+        feedback: assistant.feedback ?? null,
         citations: savedCitations,
         createdAt: assistant.created_at.toISOString()
       };
+    });
+  }
+
+  public async setMessageFeedback(
+    userId: string,
+    chatId: string,
+    messageId: string,
+    feedback: "up" | "down"
+  ): Promise<boolean> {
+    return this.db.withUser(userId, async (client) => {
+      const rows = await client.query<{ id: string }>(
+        `UPDATE messages
+         SET feedback = $4
+         WHERE id = $1 AND chat_id = $2 AND user_id = $3 AND role = 'assistant'
+         RETURNING id`,
+        [messageId, chatId, userId, feedback]
+      );
+      return rows.length > 0;
     });
   }
 }

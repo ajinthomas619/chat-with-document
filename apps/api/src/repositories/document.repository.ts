@@ -1,4 +1,9 @@
-import type { DocumentDto, DocumentVersionDto, DocumentVersionStatus } from "@virallens/shared";
+import type {
+  DocumentDto,
+  DocumentVersionDto,
+  DocumentVersionStatus,
+  LibrarySearchHitDto
+} from "@virallens/shared";
 import type { PostgresPool } from "../db/pool.js";
 
 interface IDocumentJoinedRow {
@@ -15,6 +20,11 @@ interface IDocumentJoinedRow {
   v_status: DocumentVersionStatus | null;
   v_error: string | null;
   v_page_count: number | null;
+  v_progress_pages: number | null;
+  v_total_pages: number | null;
+  v_summary: string | null;
+  v_topics: string[] | null;
+  v_suggested_questions: string[] | null;
   v_created_at: Date | null;
 }
 
@@ -29,6 +39,11 @@ interface IVersionRow {
   status: DocumentVersionStatus;
   error: string | null;
   page_count: number | null;
+  progress_pages: number;
+  total_pages: number;
+  summary: string | null;
+  topics: string[];
+  suggested_questions: string[];
   created_at: Date;
 }
 
@@ -43,6 +58,11 @@ function mapVersionRow(row: IVersionRow): DocumentVersionDto {
     status: row.status,
     error: row.error,
     pageCount: row.page_count,
+    progressPages: row.progress_pages ?? 0,
+    totalPages: row.total_pages ?? 0,
+    summary: row.summary ?? null,
+    topics: Array.isArray(row.topics) ? row.topics : [],
+    suggestedQuestions: Array.isArray(row.suggested_questions) ? row.suggested_questions : [],
     createdAt: row.created_at.toISOString()
   };
 }
@@ -66,6 +86,13 @@ function mapJoinedDocument(row: IDocumentJoinedRow): DocumentDto {
           status: row.v_status,
           error: row.v_error,
           pageCount: row.v_page_count,
+          progressPages: row.v_progress_pages ?? 0,
+          totalPages: row.v_total_pages ?? 0,
+          summary: row.v_summary ?? null,
+          topics: Array.isArray(row.v_topics) ? row.v_topics : [],
+          suggestedQuestions: Array.isArray(row.v_suggested_questions)
+            ? row.v_suggested_questions
+            : [],
           createdAt: row.v_created_at.toISOString()
         }
       : null;
@@ -100,10 +127,16 @@ export class DocumentRepository {
                 lv.status AS v_status,
                 lv.error AS v_error,
                 lv.page_count AS v_page_count,
+                lv.progress_pages AS v_progress_pages,
+                lv.total_pages AS v_total_pages,
+                lv.summary AS v_summary,
+                lv.topics AS v_topics,
+                lv.suggested_questions AS v_suggested_questions,
                 lv.created_at AS v_created_at
          FROM documents d
          LEFT JOIN LATERAL (
-           SELECT id, version_no, filename, mime, size_bytes, status, error, page_count, created_at
+           SELECT id, version_no, filename, mime, size_bytes, status, error, page_count,
+                  progress_pages, total_pages, summary, topics, suggested_questions, created_at
            FROM document_versions
            WHERE document_id = d.id AND user_id = $1
            ORDER BY version_no DESC
@@ -136,6 +169,11 @@ export class DocumentRepository {
                 v.status AS v_status,
                 v.error AS v_error,
                 v.page_count AS v_page_count,
+                v.progress_pages AS v_progress_pages,
+                v.total_pages AS v_total_pages,
+                v.summary AS v_summary,
+                v.topics AS v_topics,
+                v.suggested_questions AS v_suggested_questions,
                 v.created_at AS v_created_at
          FROM documents d
          INNER JOIN document_versions v ON v.id = d.current_version_id
@@ -151,13 +189,70 @@ export class DocumentRepository {
   public async listVersions(userId: string, documentId: string): Promise<DocumentVersionDto[]> {
     return this.db.withUser(userId, async (client) => {
       const rows = await client.query<IVersionRow>(
-        `SELECT id, document_id, version_no, filename, mime, size_bytes, storage_key, status, error, page_count, created_at
+        `SELECT id, document_id, version_no, filename, mime, size_bytes, storage_key, status, error,
+                page_count, progress_pages, total_pages, summary, topics, suggested_questions, created_at
          FROM document_versions
          WHERE user_id = $1 AND document_id = $2
          ORDER BY version_no DESC`,
         [userId, documentId]
       );
       return rows.map(mapVersionRow);
+    });
+  }
+
+  public async searchLibrary(
+    userId: string,
+    query: string,
+    limit = 20
+  ): Promise<LibrarySearchHitDto[]> {
+    return this.db.withUser(userId, async (client) => {
+      interface ISearchRow {
+        chunk_id: string;
+        document_id: string;
+        document_title: string;
+        version_no: number;
+        page_start: number;
+        page_end: number;
+        snippet: string;
+        rank: number;
+      }
+
+      const rows = await client.query<ISearchRow>(
+        `SELECT c.id AS chunk_id,
+                d.id AS document_id,
+                d.title AS document_title,
+                dv.version_no,
+                c.page_start,
+                c.page_end,
+                ts_headline(
+                  'english',
+                  c.content,
+                  websearch_to_tsquery('english', $2),
+                  'StartSel=**, StopSel=**, MaxWords=35, MinWords=12'
+                ) AS snippet,
+                ts_rank(c.tsv, websearch_to_tsquery('english', $2))::float8 AS rank
+         FROM chunks c
+         INNER JOIN documents d ON d.id = c.document_id
+         INNER JOIN document_versions dv ON dv.id = c.version_id
+         WHERE c.user_id = $1
+           AND d.user_id = $1
+           AND d.current_version_id = c.version_id
+           AND c.tsv @@ websearch_to_tsquery('english', $2)
+         ORDER BY rank DESC
+         LIMIT $3`,
+        [userId, query, limit]
+      );
+
+      return rows.map((r) => ({
+        chunkId: r.chunk_id,
+        documentId: r.document_id,
+        documentTitle: r.document_title,
+        versionNo: r.version_no,
+        pageStart: r.page_start,
+        pageEnd: r.page_end,
+        snippet: r.snippet,
+        rank: Number(r.rank)
+      }));
     });
   }
 

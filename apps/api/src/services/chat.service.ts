@@ -1,4 +1,9 @@
-import type { ChatDto, MessageDto, MessageStatus } from "@virallens/shared";
+import type {
+  ChatDto,
+  ConfidenceLevel,
+  MessageDto,
+  MessageStatus
+} from "@virallens/shared";
 import type { IEmbedder, ILlmProvider, ILlmSourceContext } from "../providers/ai.provider.js";
 import {
   ChatRepository,
@@ -6,6 +11,75 @@ import {
   type IHybridSearchChunk
 } from "../repositories/chat.repository.js";
 import { NotFoundError } from "../utils/app-error.js";
+
+function extractFollowupsAndConflict(rawText: string): {
+  bodyText: string;
+  hasConflict: boolean;
+  followups: string[];
+} {
+  let working = rawText.trim();
+  let hasConflict = false;
+
+  if (working.startsWith("[CONFLICT]")) {
+    hasConflict = true;
+    working = working.slice("[CONFLICT]".length).trim();
+  }
+
+  let followups: string[] = [];
+  const followupMatch = working.match(/<followups>([\s\S]*?)<\/followups>/i);
+  if (followupMatch && followupMatch[1]) {
+    try {
+      const parsed = JSON.parse(followupMatch[1].trim()) as string[];
+      if (Array.isArray(parsed)) {
+        followups = parsed
+          .map((item) => String(item).trim())
+          .filter((item) => item.length > 0)
+          .slice(0, 3);
+      }
+    } catch {
+      // Ignore malformed follow-ups JSON.
+    }
+    working = working.replace(/<followups>[\s\S]*?<\/followups>/i, "").trim();
+  }
+
+  return { bodyText: working, hasConflict, followups };
+}
+
+function computeConfidence(
+  citedHits: ReadonlyArray<{ hit: IHybridSearchChunk }>
+): { level: ConfidenceLevel; summary: string } {
+  if (citedHits.length === 0) {
+    return {
+      level: "weak",
+      summary: "Weak support — verify against source documents"
+    };
+  }
+
+  const uniqueDocs = new Set(citedHits.map((c) => c.hit.documentId)).size;
+  const maxSim = citedHits.reduce(
+    (max, c) => Math.max(max, c.hit.vectorSimilarity),
+    0
+  );
+  const passageLabel = `${citedHits.length} passage${citedHits.length === 1 ? "" : "s"}`;
+  const docLabel = `${uniqueDocs} document${uniqueDocs === 1 ? "" : "s"}`;
+
+  if (citedHits.length >= 2 && maxSim >= 0.45) {
+    return {
+      level: "strong",
+      summary: `Supported by ${passageLabel} from ${docLabel}`
+    };
+  }
+  if (maxSim >= 0.35 || citedHits.some((c) => c.hit.hasKeywordHit)) {
+    return {
+      level: "moderate",
+      summary: `Supported by ${passageLabel} from ${docLabel}`
+    };
+  }
+  return {
+    level: "weak",
+    summary: `Weak support (${passageLabel}) — verify the source`
+  };
+}
 
 export function validateAndStripCitationMarkers(
   rawAnswer: string,
@@ -109,6 +183,10 @@ export class ChatService {
         question: input.question,
         answer: abstainText,
         status: "abstained",
+        confidenceLevel: "weak",
+        supportSummary: "Insufficient evidence in indexed documents",
+        hasConflict: false,
+        suggestedFollowups: [],
         citations
       });
     }
@@ -138,12 +216,17 @@ export class ChatService {
         question: input.question,
         answer: abstainText,
         status: "abstained",
+        confidenceLevel: "weak",
+        supportSummary: "No direct evidence found in retrieved passages",
+        hasConflict: false,
+        suggestedFollowups: [],
         citations
       });
     }
 
+    const extracted = extractFollowupsAndConflict(rawAnswer);
     const validMarkers = new Set(sources.map((s) => s.marker));
-    const validated = validateAndStripCitationMarkers(rawAnswer, validMarkers);
+    const validated = validateAndStripCitationMarkers(extracted.bodyText, validMarkers);
     const status: MessageStatus = validated.usedMarkers.length === 0 ? "error" : "ok";
     const citedHits = validated.usedMarkers
       .map((marker) => {
@@ -152,6 +235,7 @@ export class ChatService {
       })
       .filter((entry): entry is { marker: number; hit: IHybridSearchChunk } => entry !== null);
 
+    const confidence = computeConfidence(citedHits);
     const citations: ICitationInsertInput[] = citedHits.map(({ marker, hit }) => ({
       marker,
       chunkId: hit.chunkId,
@@ -168,8 +252,29 @@ export class ChatService {
       question: input.question,
       answer: validated.cleanedText,
       status,
+      confidenceLevel: confidence.level,
+      supportSummary: confidence.summary,
+      hasConflict: extracted.hasConflict,
+      suggestedFollowups: extracted.followups,
       citations
     });
+  }
+
+  public async submitFeedback(
+    userId: string,
+    chatId: string,
+    messageId: string,
+    feedback: "up" | "down"
+  ): Promise<void> {
+    const updated = await this.chatRepo.setMessageFeedback(
+      userId,
+      chatId,
+      messageId,
+      feedback
+    );
+    if (!updated) {
+      throw new NotFoundError("Message not found");
+    }
   }
 
   private buildCitationsFromHits(

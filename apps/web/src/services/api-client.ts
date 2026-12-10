@@ -3,6 +3,7 @@ import type {
   ChatStreamEventDto,
   DocumentDto,
   DocumentVersionDto,
+  LibrarySearchHitDto,
   MessageDto,
   UserDto
 } from "@virallens/shared";
@@ -143,6 +144,19 @@ export class ApiClient {
     return data.versions;
   }
 
+  public async searchLibrary(query: string): Promise<LibrarySearchHitDto[]> {
+    const res = await fetch(
+      `${this.baseUrl}/documents/search?q=${encodeURIComponent(query)}`,
+      {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store"
+      }
+    );
+    const data = await this.parseJson<{ hits: LibrarySearchHitDto[] }>(res);
+    return data.hits;
+  }
+
   public async uploadDocument(input: {
     file: File;
     documentId?: string;
@@ -272,6 +286,20 @@ export class ApiClient {
         }
       }
     }
+  }
+
+  public async submitFeedback(
+    chatId: string,
+    messageId: string,
+    feedback: "up" | "down"
+  ): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/chats/${chatId}/messages/${messageId}/feedback`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ feedback })
+    });
+    await this.parseJson<Record<string, never>>(res);
   }
 }
 

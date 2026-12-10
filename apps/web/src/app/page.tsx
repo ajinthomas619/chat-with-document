@@ -4,7 +4,7 @@ import type { DocumentDto, UserDto } from "@virallens/shared";
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { AppHeader, type AppTab } from "@/components/AppHeader";
 import { AuthScreen } from "@/components/AuthScreen";
-import { ChatWorkspace } from "@/components/ChatWorkspace";
+import { ChatWorkspace, type IPendingQuestion } from "@/components/ChatWorkspace";
 import { DocumentsManager } from "@/components/DocumentsManager";
 import { apiClient } from "@/services/api-client";
 
@@ -12,6 +12,7 @@ export default function HomePage(): JSX.Element {
   const [user, setUser] = useState<UserDto | null>(null);
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
+  const [pendingQuestion, setPendingQuestion] = useState<IPendingQuestion | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const refreshDocuments = useCallback(async (): Promise<void> => {
@@ -71,6 +72,11 @@ export default function HomePage(): JSX.Element {
     }
   }
 
+  function handleAskStarterQuestion(documentId: string, starterQuestion: string): void {
+    setPendingQuestion({ documentId, question: starterQuestion });
+    setActiveTab("chat");
+  }
+
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
@@ -84,7 +90,7 @@ export default function HomePage(): JSX.Element {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50">
+    <div className="flex h-screen flex-col bg-[#F7F7F5]">
       <AppHeader
         user={user}
         activeTab={activeTab}
@@ -94,10 +100,18 @@ export default function HomePage(): JSX.Element {
       />
 
       {activeTab === "chat" ? (
-        <ChatWorkspace documents={documents} />
+        <ChatWorkspace
+          documents={documents}
+          pendingQuestion={pendingQuestion}
+          onConsumePendingQuestion={() => setPendingQuestion(null)}
+        />
       ) : (
         <main className="flex-1 overflow-y-auto">
-          <DocumentsManager documents={documents} onRefresh={refreshDocuments} />
+          <DocumentsManager
+            documents={documents}
+            onRefresh={refreshDocuments}
+            onAskStarterQuestion={handleAskStarterQuestion}
+          />
         </main>
       )}
     </div>

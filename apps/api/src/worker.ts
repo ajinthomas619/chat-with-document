@@ -3,10 +3,14 @@ import { PostgresPool } from "./db/pool.js";
 import { buildStructureAwareChunks } from "./ingestion/chunker.js";
 import { extractDocumentBlocks } from "./ingestion/extractor.js";
 import {
+  AnthropicLlmProvider,
   DeterministicEmbedder,
   GeminiEmbedder,
+  GeminiLlmProvider,
+  GroundedFallbackLlmProvider,
   OpenAiEmbedder,
-  type IEmbedder
+  type IEmbedder,
+  type ILlmProvider
 } from "./providers/ai.provider.js";
 import { LocalDiskStorage } from "./storage/local-disk.storage.js";
 
@@ -53,9 +57,37 @@ function createEmbedder(): IEmbedder {
   return new DeterministicEmbedder(ENV.EMBEDDING_DIM);
 }
 
+function createLlm(): ILlmProvider {
+  if (
+    (ENV.LLM_PROVIDER === "gemini" ||
+      (ENV.LLM_PROVIDER === "fallback" && ENV.GEMINI_API_KEY.trim().length > 0 && ENV.ANTHROPIC_API_KEY.trim().length === 0)) &&
+    ENV.GEMINI_API_KEY.trim().length > 0
+  ) {
+    return new GeminiLlmProvider(
+      ENV.GEMINI_API_KEY,
+      ENV.LLM_MODEL,
+      ENV.GEMINI_API_BASE_URL
+    );
+  }
+  if (
+    (ENV.LLM_PROVIDER === "anthropic" ||
+      (ENV.LLM_PROVIDER === "fallback" && ENV.ANTHROPIC_API_KEY.trim().length > 0)) &&
+    ENV.ANTHROPIC_API_KEY.trim().length > 0
+  ) {
+    return new AnthropicLlmProvider(
+      ENV.ANTHROPIC_API_KEY,
+      ENV.LLM_MODEL,
+      ENV.ANTHROPIC_MESSAGES_URL,
+      ENV.ANTHROPIC_VERSION
+    );
+  }
+  return new GroundedFallbackLlmProvider();
+}
+
 const dbPool = new PostgresPool(ENV.DATABASE_URL);
 const storage = new LocalDiskStorage(ENV.STORAGE_DIR);
 const embedder = createEmbedder();
+const llm = createLlm();
 let isShuttingDown = false;
 
 async function claimNextJob(): Promise<IClaimedJobRow | null> {
@@ -117,7 +149,20 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
 
   const t0 = Date.now();
   const buffer = await storage.getStream(job.storage_key);
-  const extracted = await extractDocumentBlocks(job.mime, buffer);
+  const extracted = await extractDocumentBlocks(
+    job.mime,
+    buffer,
+    async (pagesDone, totalPages) => {
+      await dbPool.withUser(job.user_id, async (client) => {
+        await client.query(
+          `UPDATE document_versions
+           SET progress_pages = $2, total_pages = $3
+           WHERE id = $1`,
+          [job.version_id, pagesDone, totalPages]
+        );
+      });
+    }
+  );
   const tExtract = Date.now() - t0;
   if (extracted.blocks.length === 0) {
     throw new Error("Document yielded no readable text");
@@ -128,8 +173,16 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
     throw new Error("Document produced zero indexable chunks");
   }
 
+  const sampleText = extracted.blocks
+    .slice(0, 8)
+    .map((b) => b.content)
+    .join("\n\n");
+
   const tEmbedStart = Date.now();
-  const embeddings = await embedder.embedBatch(chunks.map((c) => c.embeddedText));
+  const [embeddings, overview] = await Promise.all([
+    embedder.embedBatch(chunks.map((c) => c.embeddedText)),
+    llm.generateDocumentOverview(job.document_title, sampleText)
+  ]);
   const tEmbed = Date.now() - tEmbedStart;
   if (embeddings.length !== chunks.length) {
     throw new Error("Embedding count mismatch");
@@ -208,9 +261,22 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
 
     await client.query(
       `UPDATE document_versions
-       SET status = 'ready', page_count = $2, error = NULL
+       SET status = 'ready',
+           page_count = $2,
+           progress_pages = $2,
+           total_pages = $2,
+           summary = $3,
+           topics = $4::jsonb,
+           suggested_questions = $5::jsonb,
+           error = NULL
        WHERE id = $1`,
-      [job.version_id, extracted.pageCount]
+      [
+        job.version_id,
+        extracted.pageCount,
+        overview.summary,
+        JSON.stringify(overview.topics),
+        JSON.stringify(overview.suggestedQuestions)
+      ]
     );
 
     await client.query(

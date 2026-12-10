@@ -1,4 +1,9 @@
-import { AskChatInputSchema, CreateChatInputSchema, type ChatStreamEventDto } from "@virallens/shared";
+import {
+  AskChatInputSchema,
+  CreateChatInputSchema,
+  FeedbackInputSchema,
+  type ChatStreamEventDto
+} from "@virallens/shared";
 import type { NextFunction, Response } from "express";
 import { z } from "zod";
 import { requireAuthUser, type IAuthenticatedRequest } from "../middleware/auth.middleware.js";
@@ -6,6 +11,11 @@ import type { ChatService } from "../services/chat.service.js";
 
 const ChatIdParamSchema = z.object({
   id: z.string().uuid("Invalid chat ID")
+});
+
+const FeedbackParamsSchema = z.object({
+  id: z.string().uuid("Invalid chat ID"),
+  messageId: z.string().uuid("Invalid message ID")
 });
 
 function writeSseEvent(res: Response, event: ChatStreamEventDto): void {
@@ -112,6 +122,27 @@ export class ChatController {
         res.end();
         return;
       }
+      next(error);
+    }
+  };
+
+  public feedback = async (
+    req: IAuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const user = requireAuthUser(req);
+      const params = FeedbackParamsSchema.parse(req.params);
+      const body = FeedbackInputSchema.parse(req.body);
+      await this.chatService.submitFeedback(
+        user.id,
+        params.id,
+        params.messageId,
+        body.feedback
+      );
+      res.status(204).send();
+    } catch (error) {
       next(error);
     }
   };
