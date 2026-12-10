@@ -127,7 +127,8 @@ export class ApiClient {
   public async listDocuments(): Promise<DocumentDto[]> {
     const res = await fetch(`${this.baseUrl}/documents`, {
       method: "GET",
-      credentials: "include"
+      credentials: "include",
+      cache: "no-store"
     });
     const data = await this.parseJson<{ documents: DocumentDto[] }>(res);
     return data.documents;

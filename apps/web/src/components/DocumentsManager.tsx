@@ -124,11 +124,31 @@ export function DocumentsManager({
     if (!hasPendingJobs) {
       return;
     }
-    const timer = window.setInterval(() => {
-      void onRefresh();
-    }, webEnv.pollIntervalMs);
+
+    let cancelled = false;
+    let attempt = 0;
+    const maxPolls = 30;
+    let timeoutId: number | undefined;
+
+    const scheduleNext = (): void => {
+      if (cancelled || attempt >= maxPolls) {
+        return;
+      }
+      // Exponential backoff from pollIntervalMs up to 15s, stopping after maxPolls.
+      const delay = Math.min(15000, webEnv.pollIntervalMs * Math.pow(1.5, Math.min(attempt, 6)));
+      attempt += 1;
+      timeoutId = window.setTimeout(() => {
+        void onRefresh().finally(scheduleNext);
+      }, delay);
+    };
+
+    scheduleNext();
+
     return () => {
-      window.clearInterval(timer);
+      cancelled = true;
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
     };
   }, [hasPendingJobs, onRefresh, webEnv.pollIntervalMs]);
 

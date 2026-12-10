@@ -59,36 +59,20 @@ const embedder = createEmbedder();
 let isShuttingDown = false;
 
 async function claimNextJob(): Promise<IClaimedJobRow | null> {
-  return dbPool.withSystemTransaction(async (client) => {
-    const res = await client.query<{
-      job_id: string;
-      version_id: string;
-      user_id: string;
-      attempts: number;
-    }>(
-      `SELECT id AS job_id, version_id, user_id, attempts
-       FROM ingest_jobs
-       WHERE run_after <= NOW()
-         AND (locked_at IS NULL OR locked_at < NOW() - INTERVAL '5 minutes')
-       ORDER BY run_after ASC
-       FOR UPDATE SKIP LOCKED
-       LIMIT 1`
-    );
+  const claimed = await dbPool.querySystem<{
+    job_id: string;
+    version_id: string;
+    user_id: string;
+    attempts: number;
+  }>(`SELECT job_id, version_id, user_id, attempts FROM claim_next_ingest_job()`);
 
-    const job = res.rows[0];
-    if (!job) {
-      return null;
-    }
+  const job = claimed[0];
+  if (!job) {
+    return null;
+  }
 
-    await client.query("SELECT set_config('app.user_id', $1, true)", [job.user_id]);
-    await client.query(
-      `UPDATE ingest_jobs
-       SET locked_at = NOW(), attempts = attempts + 1
-       WHERE id = $1`,
-      [job.job_id]
-    );
-
-    const verRes = await client.query<{
+  return dbPool.withUser(job.user_id, async (client) => {
+    const verRows = await client.query<{
       document_id: string;
       document_title: string;
       mime: string;
@@ -102,7 +86,7 @@ async function claimNextJob(): Promise<IClaimedJobRow | null> {
       [job.version_id, job.user_id]
     );
 
-    const ver = verRes.rows[0];
+    const ver = verRows[0];
     if (!ver) {
       await client.query(`DELETE FROM ingest_jobs WHERE id = $1`, [job.job_id]);
       return null;
@@ -117,7 +101,7 @@ async function claimNextJob(): Promise<IClaimedJobRow | null> {
       job_id: job.job_id,
       version_id: job.version_id,
       user_id: job.user_id,
-      attempts: job.attempts + 1,
+      attempts: job.attempts,
       document_id: ver.document_id,
       document_title: ver.document_title,
       mime: ver.mime,
@@ -131,8 +115,10 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
     throw new Error("Missing storage key for document version");
   }
 
+  const t0 = Date.now();
   const buffer = await storage.getStream(job.storage_key);
   const extracted = await extractDocumentBlocks(job.mime, buffer);
+  const tExtract = Date.now() - t0;
   if (extracted.blocks.length === 0) {
     throw new Error("Document yielded no readable text");
   }
@@ -142,10 +128,14 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
     throw new Error("Document produced zero indexable chunks");
   }
 
+  const tEmbedStart = Date.now();
   const embeddings = await embedder.embedBatch(chunks.map((c) => c.embeddedText));
+  const tEmbed = Date.now() - tEmbedStart;
   if (embeddings.length !== chunks.length) {
     throw new Error("Embedding count mismatch");
   }
+
+  const tDbStart = Date.now();
 
   const oldStorageKeysToDelete = await dbPool.withUser(job.user_id, async (client) => {
     const ordinals = chunks.map((c) => c.ordinal);
@@ -240,6 +230,11 @@ async function processJob(job: IClaimedJobRow): Promise<void> {
   for (const oldKey of oldStorageKeysToDelete) {
     await storage.remove(oldKey);
   }
+
+  const tDb = Date.now() - tDbStart;
+  console.log(
+    `[worker] Indexed version=${job.version_id} chunks=${chunks.length} extract=${tExtract}ms embed=${tEmbed}ms db=${tDb}ms`
+  );
 }
 
 async function markJobFailure(job: IClaimedJobRow, message: string): Promise<void> {
@@ -270,7 +265,7 @@ async function sweepOrphanFiles(): Promise<void> {
     return;
   }
   const dbRows = await dbPool.querySystem<{ storage_key: string }>(
-    `SELECT storage_key FROM document_versions WHERE storage_key IS NOT NULL`
+    `SELECT storage_key FROM list_active_storage_keys()`
   );
   const activeSet = new Set(dbRows.map((r) => r.storage_key));
   for (const key of diskKeys) {

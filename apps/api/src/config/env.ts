@@ -23,7 +23,7 @@ const EnvSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
   CHAT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
-  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(2500),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   WORKER_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
   WORKER_SWEEP_EVERY_TICKS: z.coerce.number().int().positive().default(24),
   MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.35),

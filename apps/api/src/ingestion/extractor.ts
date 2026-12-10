@@ -232,7 +232,9 @@ export async function extractDocumentBlocks(
   if (mime === "application/pdf") {
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
-      useSystemFonts: true
+      useSystemFonts: true,
+      disableFontFace: true,
+      verbosity: 0
     });
     const pdfDoc = await loadingTask.promise;
     const blocks: IExtractedBlock[] = [];

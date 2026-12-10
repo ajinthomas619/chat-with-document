@@ -25,7 +25,7 @@ export function validateAndStripCitationMarkers(
   });
 
   return {
-    cleanedText: cleanedText.replace(/\s{2,}/g, " ").trim(),
+    cleanedText: cleanedText.replace(/[ \t]{2,}/g, " ").trim(),
     usedMarkers: [...usedSet].sort((a, b) => a - b),
     hasInvalidMarker
   };

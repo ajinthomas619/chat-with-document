@@ -17,7 +17,7 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 export function getWebEnv(): IWebEnvConfig {
   return {
     apiUrl: process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api",
-    pollIntervalMs: parsePositiveInt(process.env.NEXT_PUBLIC_POLL_INTERVAL_MS, 2500),
+    pollIntervalMs: parsePositiveInt(process.env.NEXT_PUBLIC_POLL_INTERVAL_MS, 1000),
     maxUploadBytes: parsePositiveInt(
       process.env.NEXT_PUBLIC_MAX_UPLOAD_BYTES,
       MAX_UPLOAD_SIZE_BYTES
