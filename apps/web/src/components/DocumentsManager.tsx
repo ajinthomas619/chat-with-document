@@ -299,8 +299,38 @@ export function DocumentsManager({
     }
   }
 
+  const readyCount = documents.filter((d) => d.latestVersion?.status === "ready").length;
+  const totalPagesIndexed = documents.reduce(
+    (sum, d) => sum + (d.latestVersion?.pageCount ?? 0),
+    0
+  );
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-6">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+          <p className="font-mono text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+            Library Size
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-slate-900">{documents.length}</p>
+          <p className="mt-0.5 text-xs text-slate-500">Active documents in your vault</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+          <p className="font-mono text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+            Ready for Q&amp;A
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-emerald-700">{readyCount}</p>
+          <p className="mt-0.5 text-xs text-slate-500">Indexed with vector + FTS</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+          <p className="font-mono text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+            Pages Indexed
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-indigo-700">{totalPagesIndexed}</p>
+          <p className="mt-0.5 text-xs text-slate-500">Page-tracked for exact citations</p>
+        </div>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

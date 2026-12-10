@@ -93,6 +93,7 @@ export default function HomePage(): JSX.Element {
     <div className="flex h-screen flex-col bg-[#F7F7F5]">
       <AppHeader
         user={user}
+        documentCount={documents.length}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onLogout={handleLogout}
