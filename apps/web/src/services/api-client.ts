@@ -7,6 +7,8 @@ import type {
   UserDto
 } from "@virallens/shared";
 
+import { getWebEnv } from "@/config/env";
+
 interface IApiErrorPayload {
   error?: {
     code?: string;
@@ -15,7 +17,7 @@ interface IApiErrorPayload {
 }
 
 export function getApiBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
+  const configured = getWebEnv().apiUrl;
   if (typeof window !== "undefined") {
     try {
       const url = new URL(configured);
@@ -35,15 +37,28 @@ export function getApiBaseUrl(): string {
 }
 
 export class ApiClient {
+  private onUnauthorizedHandler: (() => void) | null = null;
+
   public constructor(private readonly baseUrlOverride?: string) {}
+
+  public setOnUnauthorizedHandler(handler: (() => void) | null): void {
+    this.onUnauthorizedHandler = handler;
+  }
 
   private get baseUrl(): string {
     return this.baseUrlOverride ?? getApiBaseUrl();
   }
 
-  private async parseJson<TData>(response: Response): Promise<TData> {
+  private async parseJson<TData>(
+    response: Response,
+    triggerUnauthorized = true
+  ): Promise<TData> {
     if (response.status === 204) {
       return {} as TData;
+    }
+
+    if (response.status === 401 && triggerUnauthorized && this.onUnauthorizedHandler) {
+      this.onUnauthorizedHandler();
     }
 
     if (!response.ok) {
@@ -69,7 +84,7 @@ export class ApiClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password })
     });
-    const data = await this.parseJson<{ user: UserDto }>(res);
+    const data = await this.parseJson<{ user: UserDto }>(res, false);
     return data.user;
   }
 
@@ -80,7 +95,7 @@ export class ApiClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password })
     });
-    const data = await this.parseJson<{ user: UserDto }>(res);
+    const data = await this.parseJson<{ user: UserDto }>(res, false);
     return data.user;
   }
 

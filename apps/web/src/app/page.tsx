@@ -24,6 +24,12 @@ export default function HomePage(): JSX.Element {
   }, []);
 
   useEffect(() => {
+    apiClient.setOnUnauthorizedHandler(() => {
+      setUser(null);
+      setDocuments([]);
+      setActiveTab("chat");
+    });
+
     apiClient
       .me()
       .then(async (currentUser) => {
@@ -36,6 +42,10 @@ export default function HomePage(): JSX.Element {
       .finally(() => {
         setIsLoading(false);
       });
+
+    return () => {
+      apiClient.setOnUnauthorizedHandler(null);
+    };
   }, [refreshDocuments]);
 
   async function handleAuthenticated(loggedInUser: UserDto): Promise<void> {
@@ -44,15 +54,21 @@ export default function HomePage(): JSX.Element {
   }
 
   async function handleLogout(): Promise<void> {
-    await apiClient.logout();
-    setUser(null);
-    setDocuments([]);
+    try {
+      await apiClient.logout();
+    } finally {
+      setUser(null);
+      setDocuments([]);
+    }
   }
 
   async function handleDeleteAccount(): Promise<void> {
-    await apiClient.deleteAccount();
-    setUser(null);
-    setDocuments([]);
+    try {
+      await apiClient.deleteAccount();
+    } finally {
+      setUser(null);
+      setDocuments([]);
+    }
   }
 
   if (isLoading) {

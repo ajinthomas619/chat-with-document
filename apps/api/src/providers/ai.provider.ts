@@ -32,6 +32,18 @@ interface IAnthropicStreamEvent {
   };
 }
 
+interface IGeminiBatchEmbedResponse {
+  embeddings: Array<{ values: number[] }>;
+}
+
+interface IGeminiStreamChunk {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+}
+
 function normalizeVector(vector: number[]): number[] {
   const norm = Math.sqrt(vector.reduce((sum, val) => sum + val * val, 0));
   if (norm === 0) {
@@ -73,7 +85,8 @@ export class OpenAiEmbedder implements IEmbedder {
   public constructor(
     private readonly apiKey: string,
     private readonly model: string,
-    public readonly dimensions: number
+    public readonly dimensions: number,
+    private readonly embeddingsUrl: string
   ) {}
 
   public async embedBatch(texts: ReadonlyArray<string>): Promise<number[][]> {
@@ -81,7 +94,7 @@ export class OpenAiEmbedder implements IEmbedder {
       return [];
     }
 
-    const response = await fetch("https://api.openai.com/v1/embeddings", {
+    const response = await fetch(this.embeddingsUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -154,7 +167,9 @@ export class GroundedFallbackLlmProvider implements ILlmProvider {
 export class AnthropicLlmProvider implements ILlmProvider {
   public constructor(
     private readonly apiKey: string,
-    private readonly model: string
+    private readonly model: string,
+    private readonly messagesUrl: string,
+    private readonly anthropicVersion: string
   ) {}
 
   public async streamAnswer(
@@ -167,12 +182,12 @@ export class AnthropicLlmProvider implements ILlmProvider {
       return "NOT_FOUND";
     }
 
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
+    const response = await fetch(this.messagesUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01"
+        "anthropic-version": this.anthropicVersion
       },
       body: JSON.stringify({
         model: this.model,
@@ -225,6 +240,133 @@ export class AnthropicLlmProvider implements ILlmProvider {
           }
         } catch {
           // Ignore non-JSON SSE control frames.
+        }
+      }
+    }
+
+    return fullText.trim();
+  }
+}
+
+export class GeminiEmbedder implements IEmbedder {
+  public constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    public readonly dimensions: number,
+    private readonly baseUrl: string
+  ) {}
+
+  public async embedBatch(texts: ReadonlyArray<string>): Promise<number[][]> {
+    if (texts.length === 0) {
+      return [];
+    }
+
+    const endpoint = `${this.baseUrl}/models/${this.model}:batchEmbedContents?key=${encodeURIComponent(this.apiKey)}`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        requests: texts.map((text) => ({
+          model: `models/${this.model}`,
+          content: {
+            parts: [{ text }]
+          },
+          outputDimensionality: this.dimensions
+        }))
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Gemini embedding failed (${response.status}): ${errorText}`);
+    }
+
+    const json = (await response.json()) as IGeminiBatchEmbedResponse;
+    return json.embeddings.map((item) => item.values);
+  }
+}
+
+export class GeminiLlmProvider implements ILlmProvider {
+  public constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    private readonly baseUrl: string
+  ) {}
+
+  public async streamAnswer(
+    question: string,
+    sources: ReadonlyArray<ILlmSourceContext>,
+    onToken: (token: string) => void
+  ): Promise<string> {
+    if (sources.length === 0) {
+      onToken("NOT_FOUND");
+      return "NOT_FOUND";
+    }
+
+    const endpoint = `${this.baseUrl}/models/${this.model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: buildSystemPrompt() }]
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: buildUserPrompt(question, sources) }]
+          }
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 1024
+        }
+      })
+    });
+
+    if (!response.ok || !response.body) {
+      const errorText = await response.text();
+      throw new Error(`Gemini request failed (${response.status}): ${errorText}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullText = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) {
+          continue;
+        }
+        const payload = line.slice(6).trim();
+        if (payload.length === 0) {
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(payload) as IGeminiStreamChunk;
+          const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+          for (const part of parts) {
+            if (part.text) {
+              fullText += part.text;
+              onToken(part.text);
+            }
+          }
+        } catch {
+          // Ignore malformed or partial SSE frames.
         }
       }
     }

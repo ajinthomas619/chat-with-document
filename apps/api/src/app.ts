@@ -12,35 +12,34 @@ import type { IDatabaseHealthChecker } from "./db/pool.js";
 import type { IAuthenticatedRequest } from "./middleware/auth.middleware.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_UPLOAD_SIZE_BYTES }
-});
-
-function rejectOversizedContentLength(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): void {
-  const rawLength = req.headers["content-length"];
-  if (rawLength) {
-    const parsedLength = Number.parseInt(rawLength, 10);
-    if (!Number.isNaN(parsedLength) && parsedLength > MAX_UPLOAD_SIZE_BYTES + 64 * 1024) {
-      res.status(413).json({
-        error: {
-          code: "FILE_TOO_LARGE",
-          message: "Upload rejected: file exceeds the 25 MB maximum size limit."
-        }
-      });
-      return;
+function rejectOversizedContentLength(maxUploadBytes: number) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const rawLength = req.headers["content-length"];
+    if (rawLength) {
+      const parsedLength = Number.parseInt(rawLength, 10);
+      if (!Number.isNaN(parsedLength) && parsedLength > maxUploadBytes + 64 * 1024) {
+        const maxMb = Math.round(maxUploadBytes / (1024 * 1024));
+        res.status(413).json({
+          error: {
+            code: "FILE_TOO_LARGE",
+            message: `Upload rejected: file exceeds the ${maxMb} MB maximum size limit.`
+          }
+        });
+        return;
+      }
     }
-  }
-  next();
+    next();
+  };
 }
 
 export interface IAppDependencies {
   corsOrigin: string;
   dbHealth: IDatabaseHealthChecker;
+  maxUploadBytes?: number;
+  authRateLimitWindowMs?: number;
+  authRateLimitMax?: number;
+  chatRateLimitWindowMs?: number;
+  chatRateLimitMax?: number;
   requireAuth?: (req: IAuthenticatedRequest, res: Response, next: NextFunction) => Promise<void>;
   authController?: AuthController;
   documentController?: DocumentController;
@@ -49,6 +48,11 @@ export interface IAppDependencies {
 
 export function createApp(deps: IAppDependencies): Express {
   const app = express();
+  const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_SIZE_BYTES;
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxUploadBytes }
+  });
   const allowedOrigins = new Set(
     deps.corsOrigin
       .split(",")
@@ -81,15 +85,15 @@ export function createApp(deps: IAppDependencies): Express {
   app.use(express.json({ limit: "2mb" }));
 
   const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 60,
+    windowMs: deps.authRateLimitWindowMs ?? 900000,
+    max: deps.authRateLimitMax ?? 60,
     standardHeaders: true,
     legacyHeaders: false
   });
 
   const chatLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 30,
+    windowMs: deps.chatRateLimitWindowMs ?? 60000,
+    max: deps.chatRateLimitMax ?? 30,
     standardHeaders: true,
     legacyHeaders: false
   });
@@ -127,7 +131,7 @@ export function createApp(deps: IAppDependencies): Express {
     app.post(
       "/api/documents",
       auth,
-      rejectOversizedContentLength,
+      rejectOversizedContentLength(maxUploadBytes),
       upload.single("file"),
       deps.documentController.upload
     );

@@ -3,23 +3,23 @@ import type { NextFunction, Request, Response } from "express";
 import type { AuthService } from "../services/auth.service.js";
 import { UnauthorizedError } from "../utils/app-error.js";
 
-export const SESSION_COOKIE_NAME = "vl_session";
-
 export interface IAuthenticatedRequest extends Request {
   authUser?: UserDto;
   sessionToken?: string;
 }
 
 export function createRequireAuth(
-  authService: AuthService
+  authService: AuthService,
+  sessionCookieName: string,
+  isProduction: boolean
 ): (req: IAuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> {
   return async (
     req: IAuthenticatedRequest,
-    _res: Response,
+    res: Response,
     next: NextFunction
   ): Promise<void> => {
     const cookies = req.cookies as Record<string, string | undefined> | undefined;
-    const rawToken = cookies?.[SESSION_COOKIE_NAME] ?? "";
+    const rawToken = cookies?.[sessionCookieName] ?? "";
 
     if (!rawToken) {
       next(new UnauthorizedError("Authentication required"));
@@ -27,12 +27,22 @@ export function createRequireAuth(
     }
 
     try {
-      const user = await authService.authenticateSession(rawToken);
-      if (!user) {
+      const auth = await authService.authenticateSession(rawToken);
+      if (!auth) {
         next(new UnauthorizedError("Session expired or invalid"));
         return;
       }
-      req.authUser = user;
+      if (auth.refreshedExpiresAt) {
+        const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+        res.cookie(sessionCookieName, rawToken, {
+          httpOnly: true,
+          secure: isProduction && isHttps,
+          sameSite: "lax",
+          expires: auth.refreshedExpiresAt,
+          path: "/"
+        });
+      }
+      req.authUser = auth.user;
       req.sessionToken = rawToken;
       next();
     } catch (error) {

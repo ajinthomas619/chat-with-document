@@ -34,12 +34,28 @@ services:
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-postgresql://virallens:virallens_dev_password@postgres:5432/virallens_docs}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
       STORAGE_DIR: ${STORAGE_DIR:-/data/uploads}
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-vl_session}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-26214400}
+      AUTH_RATE_LIMIT_WINDOW_MS: ${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-60}
+      CHAT_RATE_LIMIT_WINDOW_MS: ${CHAT_RATE_LIMIT_WINDOW_MS:-60000}
+      CHAT_RATE_LIMIT_MAX: ${CHAT_RATE_LIMIT_MAX:-30}
       MIN_SIMILARITY: ${MIN_SIMILARITY:-0.35}
+      RAG_TOP_K: ${RAG_TOP_K:-8}
+      RAG_RRF_K: ${RAG_RRF_K:-60}
+      DEFAULT_CHAT_TITLE: ${DEFAULT_CHAT_TITLE:-New Conversation}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fallback}
+      LLM_PROVIDER: ${LLM_PROVIDER:-fallback}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_EMBEDDINGS_URL: ${OPENAI_EMBEDDINGS_URL:-https://api.openai.com/v1/embeddings}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MESSAGES_URL: ${ANTHROPIC_MESSAGES_URL:-https://api.anthropic.com/v1/messages}
+      ANTHROPIC_VERSION: ${ANTHROPIC_VERSION:-2023-06-01}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_BASE_URL: ${GEMINI_API_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
       LLM_MODEL: ${LLM_MODEL:-claude-3-5-sonnet-latest}
       PDF_VISION_FALLBACK: ${PDF_VISION_FALLBACK:-false}
     volumes:
@@ -66,10 +82,20 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: ${DATABASE_URL:-postgresql://virallens:virallens_dev_password@postgres:5432/virallens_docs}
       STORAGE_DIR: ${STORAGE_DIR:-/data/uploads}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-2500}
+      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
+      WORKER_SWEEP_EVERY_TICKS: ${WORKER_SWEEP_EVERY_TICKS:-24}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fallback}
+      LLM_PROVIDER: ${LLM_PROVIDER:-fallback}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_EMBEDDINGS_URL: ${OPENAI_EMBEDDINGS_URL:-https://api.openai.com/v1/embeddings}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MESSAGES_URL: ${ANTHROPIC_MESSAGES_URL:-https://api.anthropic.com/v1/messages}
+      ANTHROPIC_VERSION: ${ANTHROPIC_VERSION:-2023-06-01}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_BASE_URL: ${GEMINI_API_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
       LLM_MODEL: ${LLM_MODEL:-claude-3-5-sonnet-latest}
       PDF_VISION_FALLBACK: ${PDF_VISION_FALLBACK:-false}
     volumes:
@@ -81,6 +107,8 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api}
+        NEXT_PUBLIC_POLL_INTERVAL_MS: ${NEXT_PUBLIC_POLL_INTERVAL_MS:-2500}
+        NEXT_PUBLIC_MAX_UPLOAD_BYTES: ${NEXT_PUBLIC_MAX_UPLOAD_BYTES:-26214400}
     container_name: virallens-web
     restart: unless-stopped
     depends_on:
@@ -89,6 +117,8 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api}
+      NEXT_PUBLIC_POLL_INTERVAL_MS: ${NEXT_PUBLIC_POLL_INTERVAL_MS:-2500}
+      NEXT_PUBLIC_MAX_UPLOAD_BYTES: ${NEXT_PUBLIC_MAX_UPLOAD_BYTES:-26214400}
     ports:
       - "${WEB_PORT:-3000}:3000"
 

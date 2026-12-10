@@ -1,7 +1,7 @@
 "use client";
 
 import type { UserDto } from "@virallens/shared";
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 
 export type AppTab = "chat" | "documents";
 
@@ -20,6 +20,8 @@ export function AppHeader({
   onLogout,
   onDeleteAccount
 }: IAppHeaderProps): JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false);
+
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
       <div className="flex items-center gap-4">
@@ -56,32 +58,48 @@ export function AppHeader({
         </nav>
       </div>
 
-      <div className="flex items-center gap-3 text-xs text-slate-600">
-        <span className="hidden font-mono text-[11px] text-slate-500 sm:inline">
-          {user.email}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            if (
-              window.confirm(
-                "Permanently delete your account, all uploaded documents, chunks, and chat history?"
-              )
-            ) {
-              void onDeleteAccount();
-            }
-          }}
-          className="rounded-md border border-red-200 px-2.5 py-1 font-medium text-red-700 transition hover:bg-red-50"
-        >
-          Delete account
-        </button>
+      <div className="relative flex items-center gap-2 text-xs">
         <button
           type="button"
           onClick={() => void onLogout()}
-          className="rounded-md border border-slate-300 px-2.5 py-1 font-medium text-slate-700 transition hover:bg-slate-100"
+          className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-700 transition hover:bg-slate-100"
         >
           Sign out
         </button>
+
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 transition hover:bg-slate-100"
+          aria-expanded={menuOpen}
+        >
+          <span className="max-w-[160px] truncate">{user.email}</span>
+          <span className="text-slate-400">▾</span>
+        </button>
+
+        {menuOpen && (
+          <div className="absolute top-full right-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+            <div className="border-b border-slate-100 px-2.5 py-1.5 text-[11px] text-slate-500">
+              Signed in as <span className="font-medium text-slate-800">{user.email}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                if (
+                  window.confirm(
+                    "Permanently delete your account, all uploaded documents, chunks, and chat history?"
+                  )
+                ) {
+                  void onDeleteAccount();
+                }
+              }}
+              className="mt-1 w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-700 transition hover:bg-red-50"
+            >
+              Delete account...
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

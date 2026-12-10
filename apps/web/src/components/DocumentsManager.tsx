@@ -1,11 +1,8 @@
 "use client";
 
-import {
-  MAX_UPLOAD_SIZE_BYTES,
-  type DocumentDto,
-  type DocumentVersionDto
-} from "@virallens/shared";
+import type { DocumentDto, DocumentVersionDto } from "@virallens/shared";
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type JSX } from "react";
+import { getWebEnv } from "@/config/env";
 import { apiClient } from "@/services/api-client";
 
 interface IDocumentsManagerProps {
@@ -41,12 +38,12 @@ function statusBadgeClass(status: string): string {
   }
 }
 
-async function validateFileBeforeUpload(file: File): Promise<string | null> {
+async function validateFileBeforeUpload(file: File, maxUploadBytes: number): Promise<string | null> {
   if (file.size === 0) {
     return "Cannot upload an empty file (0 B).";
   }
-  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
-    return `File is too large (${formatBytes(file.size)}). Maximum allowed size is 25 MB.`;
+  if (file.size > maxUploadBytes) {
+    return `File is too large (${formatBytes(file.size)}). Maximum allowed size is ${formatBytes(maxUploadBytes)}.`;
   }
 
   const lowerName = file.name.toLowerCase();
@@ -116,6 +113,8 @@ export function DocumentsManager({
   const [versionsDoc, setVersionsDoc] = useState<DocumentDto | null>(null);
   const [versionsList, setVersionsList] = useState<DocumentVersionDto[]>([]);
 
+  const webEnv = getWebEnv();
+
   const hasPendingJobs = documents.some(
     (d) =>
       d.latestVersion?.status === "queued" || d.latestVersion?.status === "processing"
@@ -127,11 +126,11 @@ export function DocumentsManager({
     }
     const timer = window.setInterval(() => {
       void onRefresh();
-    }, 2500);
+    }, webEnv.pollIntervalMs);
     return () => {
       window.clearInterval(timer);
     };
-  }, [hasPendingJobs, onRefresh]);
+  }, [hasPendingJobs, onRefresh, webEnv.pollIntervalMs]);
 
   async function processSelectedFile(file: File | null): Promise<void> {
     setErrorMessage(null);
@@ -141,7 +140,7 @@ export function DocumentsManager({
       return;
     }
 
-    const validationError = await validateFileBeforeUpload(file);
+    const validationError = await validateFileBeforeUpload(file, webEnv.maxUploadBytes);
     if (validationError) {
       setSelectedFile(null);
       if (fileInputRef.current) {

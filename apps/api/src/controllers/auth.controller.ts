@@ -2,7 +2,6 @@ import { LoginInputSchema, RegisterInputSchema } from "@virallens/shared";
 import type { NextFunction, Request, Response } from "express";
 import {
   requireAuthUser,
-  SESSION_COOKIE_NAME,
   type IAuthenticatedRequest
 } from "../middleware/auth.middleware.js";
 import type { AuthService } from "../services/auth.service.js";
@@ -10,7 +9,8 @@ import type { AuthService } from "../services/auth.service.js";
 export class AuthController {
   public constructor(
     private readonly authService: AuthService,
-    private readonly isProduction: boolean
+    private readonly isProduction: boolean,
+    private readonly sessionCookieName: string
   ) {}
 
   private setSessionCookie(
@@ -20,7 +20,7 @@ export class AuthController {
     expiresAt: Date
   ): void {
     const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
-    res.cookie(SESSION_COOKIE_NAME, rawToken, {
+    res.cookie(this.sessionCookieName, rawToken, {
       httpOnly: true,
       secure: this.isProduction && isHttps,
       sameSite: "lax",
@@ -36,7 +36,9 @@ export class AuthController {
   ): Promise<void> => {
     try {
       const body = RegisterInputSchema.parse(req.body);
-      const session = await this.authService.register(body.email, body.password);
+      const cookies = req.cookies as Record<string, string | undefined> | undefined;
+      const previousToken = cookies?.[this.sessionCookieName];
+      const session = await this.authService.register(body.email, body.password, previousToken);
       this.setSessionCookie(req, res, session.rawToken, session.expiresAt);
       res.status(201).json({ user: session.user });
     } catch (error) {
@@ -51,7 +53,9 @@ export class AuthController {
   ): Promise<void> => {
     try {
       const body = LoginInputSchema.parse(req.body);
-      const session = await this.authService.login(body.email, body.password);
+      const cookies = req.cookies as Record<string, string | undefined> | undefined;
+      const previousToken = cookies?.[this.sessionCookieName];
+      const session = await this.authService.login(body.email, body.password, previousToken);
       this.setSessionCookie(req, res, session.rawToken, session.expiresAt);
       res.status(200).json({ user: session.user });
     } catch (error) {
@@ -72,6 +76,16 @@ export class AuthController {
     }
   };
 
+  private clearSessionCookie(req: Request, res: Response): void {
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+    res.clearCookie(this.sessionCookieName, {
+      httpOnly: true,
+      secure: this.isProduction && isHttps,
+      sameSite: "lax",
+      path: "/"
+    });
+  }
+
   public logout = async (
     req: IAuthenticatedRequest,
     res: Response,
@@ -80,7 +94,7 @@ export class AuthController {
     try {
       const user = requireAuthUser(req);
       await this.authService.logout(user.id, req.sessionToken ?? "");
-      res.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
+      this.clearSessionCookie(req, res);
       res.status(204).send();
     } catch (error) {
       next(error);
@@ -95,7 +109,7 @@ export class AuthController {
     try {
       const user = requireAuthUser(req);
       await this.authService.deleteAccount(user.id);
-      res.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
+      this.clearSessionCookie(req, res);
       res.status(204).send();
     } catch (error) {
       next(error);

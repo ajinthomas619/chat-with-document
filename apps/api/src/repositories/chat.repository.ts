@@ -191,6 +191,7 @@ export class ChatRepository {
     queryEmbedding: ReadonlyArray<number>;
     documentIds: ReadonlyArray<string> | null;
     limit: number;
+    rrfK: number;
   }): Promise<IHybridSearchChunk[]> {
     return this.db.withUser(input.userId, async (client) => {
       const vectorLiteral = formatVector(input.queryEmbedding);
@@ -250,7 +251,7 @@ export class ChatRepository {
            SELECT COALESCE(v.id, f.id) AS chunk_id,
                   COALESCE(v.similarity, 0)::float8 AS vector_similarity,
                   (f.id IS NOT NULL) AS has_keyword_hit,
-                  (COALESCE(1.0 / (60.0 + v.rank_v), 0.0) + COALESCE(1.0 / (60.0 + f.rank_k), 0.0))::float8 AS rrf_score
+                  (COALESCE(1.0 / ($7::float8 + v.rank_v), 0.0) + COALESCE(1.0 / ($7::float8 + f.rank_k), 0.0))::float8 AS rrf_score
            FROM vec_top v
            FULL OUTER JOIN fts_top f ON f.id = v.id
          )
@@ -275,7 +276,8 @@ export class ChatRepository {
           input.queryText,
           hasDocFilter,
           docFilterArray,
-          input.limit
+          input.limit,
+          input.rrfK
         ]
       );
 

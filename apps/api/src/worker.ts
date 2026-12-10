@@ -4,14 +4,15 @@ import { buildStructureAwareChunks } from "./ingestion/chunker.js";
 import { extractDocumentBlocks } from "./ingestion/extractor.js";
 import {
   DeterministicEmbedder,
+  GeminiEmbedder,
   OpenAiEmbedder,
   type IEmbedder
 } from "./providers/ai.provider.js";
 import { LocalDiskStorage } from "./storage/local-disk.storage.js";
 
-const POLL_INTERVAL_MS = 2500;
-const MAX_ATTEMPTS = 3;
-const SWEEP_EVERY_TICKS = 24;
+const POLL_INTERVAL_MS = ENV.WORKER_POLL_INTERVAL_MS;
+const MAX_ATTEMPTS = ENV.WORKER_MAX_ATTEMPTS;
+const SWEEP_EVERY_TICKS = ENV.WORKER_SWEEP_EVERY_TICKS;
 
 interface IClaimedJobRow {
   job_id: string;
@@ -25,8 +26,29 @@ interface IClaimedJobRow {
 }
 
 function createEmbedder(): IEmbedder {
-  if (ENV.OPENAI_API_KEY.trim().length > 0) {
-    return new OpenAiEmbedder(ENV.OPENAI_API_KEY, ENV.EMBEDDING_MODEL, ENV.EMBEDDING_DIM);
+  if (
+    (ENV.EMBEDDING_PROVIDER === "gemini" ||
+      (ENV.EMBEDDING_PROVIDER === "fallback" && ENV.GEMINI_API_KEY.trim().length > 0 && ENV.OPENAI_API_KEY.trim().length === 0)) &&
+    ENV.GEMINI_API_KEY.trim().length > 0
+  ) {
+    return new GeminiEmbedder(
+      ENV.GEMINI_API_KEY,
+      ENV.EMBEDDING_MODEL,
+      ENV.EMBEDDING_DIM,
+      ENV.GEMINI_API_BASE_URL
+    );
+  }
+  if (
+    (ENV.EMBEDDING_PROVIDER === "openai" ||
+      (ENV.EMBEDDING_PROVIDER === "fallback" && ENV.OPENAI_API_KEY.trim().length > 0)) &&
+    ENV.OPENAI_API_KEY.trim().length > 0
+  ) {
+    return new OpenAiEmbedder(
+      ENV.OPENAI_API_KEY,
+      ENV.EMBEDDING_MODEL,
+      ENV.EMBEDDING_DIM,
+      ENV.OPENAI_EMBEDDINGS_URL
+    );
   }
   return new DeterministicEmbedder(ENV.EMBEDDING_DIM);
 }

@@ -19,7 +19,11 @@ export class AuthService {
     private readonly sessionTtlHours: number
   ) {}
 
-  public async register(email: string, password: string): Promise<IAuthSessionResult> {
+  public async register(
+    email: string,
+    password: string,
+    previousRawToken?: string
+  ): Promise<IAuthSessionResult> {
     const normalizedEmail = email.trim().toLowerCase();
     const existing = await this.authRepo.findUserByEmail(normalizedEmail);
     if (existing) {
@@ -29,10 +33,14 @@ export class AuthService {
     const passwordHash = await this.passwordHasher.hash(password);
     const created = await this.authRepo.createUser(normalizedEmail, passwordHash);
 
-    return this.issueSession(mapUserDto(created));
+    return this.issueSession(mapUserDto(created), previousRawToken);
   }
 
-  public async login(email: string, password: string): Promise<IAuthSessionResult> {
+  public async login(
+    email: string,
+    password: string,
+    previousRawToken?: string
+  ): Promise<IAuthSessionResult> {
     const normalizedEmail = email.trim().toLowerCase();
     const user = await this.authRepo.findUserByEmail(normalizedEmail);
     if (!user) {
@@ -44,10 +52,12 @@ export class AuthService {
       throw new UnauthorizedError("Invalid email or password");
     }
 
-    return this.issueSession(mapUserDto(user));
+    return this.issueSession(mapUserDto(user), previousRawToken);
   }
 
-  public async authenticateSession(rawToken: string): Promise<UserDto | null> {
+  public async authenticateSession(
+    rawToken: string
+  ): Promise<{ user: UserDto; refreshedExpiresAt: Date | null } | null> {
     if (rawToken.trim().length === 0) {
       return null;
     }
@@ -56,10 +66,24 @@ export class AuthService {
     if (!session) {
       return null;
     }
+
+    const totalTtlMs = this.sessionTtlHours * 60 * 60 * 1000;
+    const remainingMs = session.expires_at.getTime() - Date.now();
+    let refreshedExpiresAt: Date | null = null;
+
+    // Sliding session: extend expiration when less than half of the TTL remains.
+    if (remainingMs < totalTtlMs / 2) {
+      refreshedExpiresAt = new Date(Date.now() + totalTtlMs);
+      await this.authRepo.extendSession(session.user_id, tokenHash, refreshedExpiresAt);
+    }
+
     return {
-      id: session.user_id,
-      email: session.email,
-      createdAt: session.user_created_at.toISOString()
+      user: {
+        id: session.user_id,
+        email: session.email,
+        createdAt: session.user_created_at.toISOString()
+      },
+      refreshedExpiresAt
     };
   }
 
@@ -78,7 +102,16 @@ export class AuthService {
     }
   }
 
-  private async issueSession(user: UserDto): Promise<IAuthSessionResult> {
+  private async issueSession(
+    user: UserDto,
+    previousRawToken?: string
+  ): Promise<IAuthSessionResult> {
+    if (previousRawToken && previousRawToken.trim().length > 0) {
+      const previousHash = this.tokenHelper.hashToken(previousRawToken);
+      await this.authRepo.deleteSessionByHash(previousHash);
+    }
+    await this.authRepo.pruneExpiredSessions(user.id);
+
     const rawToken = this.tokenHelper.generateToken();
     const tokenHash = this.tokenHelper.hashToken(rawToken);
     const expiresAt = new Date(Date.now() + this.sessionTtlHours * 60 * 60 * 1000);

@@ -7,8 +7,6 @@ import {
 } from "../repositories/chat.repository.js";
 import { NotFoundError } from "../utils/app-error.js";
 
-const TOP_K_RESULTS = 8;
-
 export function validateAndStripCitationMarkers(
   rawAnswer: string,
   validMarkers: ReadonlySet<number>
@@ -38,7 +36,10 @@ export class ChatService {
     private readonly chatRepo: ChatRepository,
     private readonly embedder: IEmbedder,
     private readonly llm: ILlmProvider,
-    private readonly minSimilarity: number
+    private readonly minSimilarity: number,
+    private readonly topK: number,
+    private readonly rrfK: number,
+    private readonly defaultChatTitle: string
   ) {}
 
   public async listChats(userId: string): Promise<ChatDto[]> {
@@ -46,7 +47,7 @@ export class ChatService {
   }
 
   public async createChat(userId: string, title?: string): Promise<ChatDto> {
-    return this.chatRepo.createChat(userId, title?.trim() || "New Conversation");
+    return this.chatRepo.createChat(userId, title?.trim() || this.defaultChatTitle);
   }
 
   public async deleteChat(userId: string, chatId: string): Promise<void> {
@@ -87,7 +88,8 @@ export class ChatService {
       queryText: input.question,
       queryEmbedding,
       documentIds: input.documentIds,
-      limit: TOP_K_RESULTS
+      limit: this.topK,
+      rrfK: this.rrfK
     });
 
     const bestVectorSim = hits.reduce(

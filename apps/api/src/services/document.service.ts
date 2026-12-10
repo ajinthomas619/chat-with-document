@@ -5,7 +5,6 @@ import { DocumentRepository } from "../repositories/document.repository.js";
 import type { IStorage } from "../storage/local-disk.storage.js";
 import { NotFoundError, ValidationError } from "../utils/app-error.js";
 
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const ALLOWED_BINARY_MIMES = new Set([
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -36,7 +35,8 @@ function isValidUtf8Text(buffer: Buffer): boolean {
 export class DocumentService {
   public constructor(
     private readonly documentRepo: DocumentRepository,
-    private readonly storage: IStorage
+    private readonly storage: IStorage,
+    private readonly maxUploadBytes: number
   ) {}
 
   public async listDocuments(userId: string): Promise<DocumentDto[]> {
@@ -62,8 +62,9 @@ export class DocumentService {
     if (input.sizeBytes === 0 || input.buffer.length === 0) {
       throw new ValidationError("Uploaded file is empty");
     }
-    if (input.sizeBytes > MAX_UPLOAD_BYTES) {
-      throw new ValidationError("File exceeds maximum allowed size of 25 MB");
+    if (input.sizeBytes > this.maxUploadBytes) {
+      const maxMb = Math.round(this.maxUploadBytes / (1024 * 1024));
+      throw new ValidationError(`File exceeds maximum allowed size of ${maxMb} MB`);
     }
 
     const detected = await fileTypeFromBuffer(input.buffer);

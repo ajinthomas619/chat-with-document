@@ -68,18 +68,26 @@ export class AuthRepository {
 
   public async findValidSession(sessionIdHash: string): Promise<ISessionLookupRow | null> {
     const rows = await this.db.querySystem<ISessionLookupRow>(
-      `SELECT s.id AS session_id,
-              u.id AS user_id,
-              u.email,
-              u.created_at AS user_created_at,
-              s.expires_at
-       FROM sessions s
-       INNER JOIN users u ON u.id = s.user_id
-       WHERE s.id = $1 AND s.expires_at > NOW()
-       LIMIT 1`,
+      `SELECT session_id, user_id, email, user_created_at, expires_at
+       FROM lookup_valid_session($1)`,
       [sessionIdHash]
     );
     return rows[0] ?? null;
+  }
+
+  public async extendSession(
+    userId: string,
+    sessionIdHash: string,
+    newExpiresAt: Date
+  ): Promise<void> {
+    await this.db.withUser(userId, async (client) => {
+      await client.query(
+        `UPDATE sessions
+         SET expires_at = $3
+         WHERE id = $1 AND user_id = $2`,
+        [sessionIdHash, userId, newExpiresAt.toISOString()]
+      );
+    });
   }
 
   public async deleteSession(userId: string, sessionIdHash: string): Promise<void> {
@@ -87,6 +95,19 @@ export class AuthRepository {
       await client.query(
         `DELETE FROM sessions WHERE id = $1 AND user_id = $2`,
         [sessionIdHash, userId]
+      );
+    });
+  }
+
+  public async deleteSessionByHash(sessionIdHash: string): Promise<void> {
+    await this.db.querySystem(`SELECT revoke_session_by_hash($1)`, [sessionIdHash]);
+  }
+
+  public async pruneExpiredSessions(userId: string): Promise<void> {
+    await this.db.withUser(userId, async (client) => {
+      await client.query(
+        `DELETE FROM sessions WHERE user_id = $1 AND expires_at <= NOW()`,
+        [userId]
       );
     });
   }
